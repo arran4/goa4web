@@ -455,7 +455,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: errortype
-        if: ${{ matrix.tags == '' }}
+        if: ${{ matrix.tags == 'nosqlite,s3,sendgrid,ses' }}
+        env:
+          GOFLAGS: -tags=nosqlite,s3,sendgrid,ses
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"

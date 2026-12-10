@@ -3,10 +3,18 @@
 package scenario
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"path"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -17,8 +25,45 @@ import (
 	"github.com/arran4/goa4web/internal/app/dbstart"
 	"github.com/arran4/goa4web/internal/db"
 	"github.com/arran4/goa4web/internal/sqlutil"
+	"github.com/arran4/goa4web/internal/upload"
 	"github.com/arran4/goa4web/migrations"
+	"github.com/arran4/goa4web/testdata/scenarios"
 )
+
+// scenarioMemoryUploadProviderName identifies the filesystem-free test upload provider.
+const scenarioMemoryUploadProviderName = "scenario-memory-test-upload"
+
+type memoryScenarioUploadProvider struct {
+	files map[string][]byte
+}
+
+func (p *memoryScenarioUploadProvider) Check(context.Context) error { return nil }
+
+func (p *memoryScenarioUploadProvider) Write(_ context.Context, name string, data []byte) error {
+	p.files[name] = bytes.Clone(data)
+	return nil
+}
+
+func (p *memoryScenarioUploadProvider) Read(_ context.Context, name string) ([]byte, error) {
+	data, ok := p.files[name]
+	if !ok {
+		return nil, fmt.Errorf("file %q not found", name)
+	}
+	return bytes.Clone(data), nil
+}
+
+func (p *memoryScenarioUploadProvider) Cleanup(context.Context, int64) error { return nil }
+
+func scenarioJPEG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	img.Set(0, 0, color.RGBA{R: 0x20, G: 0x70, B: 0xb0, A: 0xff})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatalf("encode scenario JPEG: %v", err)
+	}
+	return buf.Bytes()
+}
 
 func TestApplyScenarioWithRealSQLiteDB(t *testing.T) {
 	ctx := context.Background()
@@ -48,7 +93,15 @@ func TestApplyScenarioWithRealSQLiteDB(t *testing.T) {
 	}
 
 	querier := db.NewForDriver(dbConn, "sqlite3")
-	cfg := &config.RuntimeConfig{DBDriver: "sqlite3"}
+	uploadProvider := &memoryScenarioUploadProvider{files: make(map[string][]byte)}
+	upload.RegisterProvider(scenarioMemoryUploadProviderName, func(*config.RuntimeConfig) upload.Provider {
+		return uploadProvider
+	})
+	cfg := &config.RuntimeConfig{
+		DBDriver:            "sqlite3",
+		ImageUploadProvider: scenarioMemoryUploadProviderName,
+		ImageCacheProvider:  scenarioMemoryUploadProviderName,
+	}
 	cd := common.NewCoreData(ctx, querier, cfg)
 
 	// Step A: Security boundary verification before scenario apply.
@@ -132,6 +185,14 @@ Item: topic
 Action: create
 At: 2026-08-01T09:01:45Z
 
+-- 025-grant-alice-image-upload.event --
+Op: user.grant
+User: alice
+Section: images
+Item: upload
+Action: post
+At: 2026-08-01T09:01:50Z
+
 -- 03-bob.event --
 Op: user.create
 Ref: bob
@@ -176,6 +237,7 @@ Op: forum.thread.create
 Ref: staff-thread
 Actor: alice
 Topic: staff-room
+Asset: assets/welcome.jpg
 At: 2026-08-01T09:10:00Z
 
 -- 07-grant-alice-append.event --
@@ -188,7 +250,10 @@ Action: append
 At: 2026-08-01T09:15:00Z
 `
 
-	sc, err := Parse([]byte(scenarioTxt), nil)
+	assetData := scenarioJPEG(t)
+	sc, err := Parse([]byte(scenarioTxt), fstest.MapFS{
+		"assets/welcome.jpg": &fstest.MapFile{Data: assetData},
+	})
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -198,8 +263,8 @@ At: 2026-08-01T09:15:00Z
 		t.Fatalf("runner.Apply failed: %v", err)
 	}
 
-	if res.EventsApplied != 13 {
-		t.Errorf("expected 13 events applied, got %d", res.EventsApplied)
+	if res.EventsApplied != 14 {
+		t.Errorf("expected 14 events applied, got %d", res.EventsApplied)
 	}
 
 	// Step C: Verify that baseline user STILL has no privateforum permissions after scenario apply
@@ -300,6 +365,33 @@ At: 2026-08-01T09:15:00Z
 		t.Errorf("expected Alice to have explicitly granted 'append' permission on thread %d", threadID)
 	}
 
+	prepared, err := common.PrepareImageUpload(assetData, "welcome.jpg")
+	if err != nil {
+		t.Fatalf("prepare expected scenario image: %v", err)
+	}
+	imageName := prepared.ID + prepared.Ext
+	uploadName := path.Join(prepared.ID[:2], prepared.ID[2:4], imageName)
+	if stored, err := uploadProvider.Read(ctx, uploadName); err != nil || !bytes.Equal(stored, assetData) {
+		t.Fatalf("normal upload storage did not retain scenario image: data=%d err=%v", len(stored), err)
+	}
+	if len(uploadProvider.files) < 2 {
+		t.Fatalf("expected original image and generated thumbnail in provider, got %d files", len(uploadProvider.files))
+	}
+	comments, err := querier.GetCommentsByThreadIdForUser(ctx, db.GetCommentsByThreadIdForUserParams{
+		ViewerID: aliceUID,
+		ThreadID: threadID,
+		UserID:   sql.NullInt32{Int32: aliceUID, Valid: true},
+	})
+	if err != nil || len(comments) != 1 {
+		t.Fatalf("load scenario thread comment: comments=%d err=%v", len(comments), err)
+	}
+	if !strings.Contains(comments[0].Text.String, "[img=image:"+imageName+"]") {
+		t.Errorf("thread content does not reference stored image: %q", comments[0].Text.String)
+	}
+	if rendered := aliceCD.MapImageURL("img", "image:"+imageName); !strings.Contains(rendered, "/images/image/"+imageName) {
+		t.Errorf("stored image does not map to normal HTTP image route: %q", rendered)
+	}
+
 	// Verify passwords in real database
 	var alicePasswd, aliceAlg string
 	err = dbConn.QueryRowContext(ctx, `SELECT passwd, passwd_algorithm FROM passwords WHERE users_idusers = ?;`, aliceUID).Scan(&alicePasswd, &aliceAlg)
@@ -326,5 +418,83 @@ func TestSeedSQLDoesNotContainPrivateForumGrants(t *testing.T) {
 		if strings.Contains(seed, "privateforum") {
 			t.Errorf("seed SQL for driver %q must not contain privateforum grants", driver)
 		}
+	}
+}
+
+func TestApplyCommittedNewsScenarioWithRealSQLiteDB(t *testing.T) {
+	ctx := context.Background()
+	dbConn, err := sql.Open("sqlite", "file:scenario_news_sqlite_test?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatalf("sql.Open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = dbConn.Close() })
+
+	if err := dbstart.Apply(ctx, dbConn, migrations.FS, false, "sqlite3"); err != nil {
+		t.Fatalf("dbstart.Apply: %v", err)
+	}
+	if err := sqlutil.RunStatements(ctx, dbConn, strings.NewReader(string(database.SeedSQLForDriver("sqlite3")))); err != nil {
+		t.Fatalf("run seed SQL: %v", err)
+	}
+	if _, err := dbConn.ExecContext(ctx, `INSERT INTO language (id, nameof) VALUES (1, 'English');`); err != nil {
+		t.Fatalf("insert default language: %v", err)
+	}
+
+	sc, err := ParseFS(scenarios.FS, "200-news/scenario.txtar")
+	if err != nil {
+		t.Fatalf("ParseFS committed news scenario: %v", err)
+	}
+	querier := db.NewForDriver(dbConn, "sqlite3")
+	cd := common.NewCoreData(ctx, querier, &config.RuntimeConfig{DBDriver: "sqlite3"})
+	result, err := NewRunner(cd).Apply(ctx, sc)
+	if err != nil {
+		t.Fatalf("apply committed news scenario: %v", err)
+	}
+	if result.EventsApplied != 12 {
+		t.Errorf("events applied = %d, want 12", result.EventsApplied)
+	}
+
+	readerID, ok := result.Registry.ResolveUser("reader")
+	if !ok {
+		t.Fatal("reader reference was not bound")
+	}
+	newsValue, ok := result.Registry.Resolve(RefTypeNews, "launch")
+	if !ok {
+		t.Fatal("news reference was not bound")
+	}
+	newsID, ok := newsValue.(int32)
+	if !ok {
+		t.Fatalf("news reference type = %T, want int32", newsValue)
+	}
+
+	readerCD := cd.ForUser(readerID)
+	posts, err := readerCD.LatestNewsList(0, 10)
+	if err != nil {
+		t.Fatalf("list news through CoreData: %v", err)
+	}
+	if len(posts) != 1 || posts[0].Idsitenews != newsID {
+		t.Fatalf("listed news = %#v, want post %d", posts, newsID)
+	}
+	post := posts[0]
+	if post.News.String != "Goa4Web 2.0 is now available." || post.LanguageID.Int32 != 1 {
+		t.Errorf("listed post = %#v, want expected text and language", post)
+	}
+	wantPublishedAt := time.Date(2026, time.August, 3, 9, 0, 0, 0, time.UTC)
+	if !post.Occurred.Valid || !post.Occurred.Time.Equal(wantPublishedAt) {
+		t.Errorf("post occurred = %v, want %v", post.Occurred, wantPublishedAt)
+	}
+	if post.ForumthreadID == 0 {
+		t.Fatal("news reply did not create a backing discussion thread")
+	}
+
+	comments, err := readerCD.SectionThreadComments("news", "post", post.ForumthreadID)
+	if err != nil {
+		t.Fatalf("view backing news discussion: %v", err)
+	}
+	if len(comments) != 1 || comments[0].Text.String != "Congratulations to everyone involved!" {
+		t.Fatalf("news discussion comments = %#v", comments)
+	}
+	wantReplyAt := time.Date(2026, time.August, 3, 10, 0, 0, 0, time.UTC)
+	if !comments[0].Written.Valid || !comments[0].Written.Time.Equal(wantReplyAt) {
+		t.Errorf("reply written = %v, want %v", comments[0].Written, wantReplyAt)
 	}
 }

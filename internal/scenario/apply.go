@@ -3,6 +3,8 @@ package scenario
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"path"
 	"strings"
 
 	"github.com/arran4/goa4web/config"
@@ -95,6 +97,8 @@ func NewRunner(cd *common.CoreData, opts ...Option) *Runner {
 			"forum.reply.edit":     true,
 			"forum.label.add":      true,
 			"forum.label.remove":   true,
+			"news.post.create":     true,
+			"news.reply":           true,
 		},
 	}
 	for _, opt := range opts {
@@ -125,6 +129,11 @@ func (r *Runner) Preflight(s *Scenario) error {
 	}
 
 	for _, evt := range s.Events {
+		if data, ok := evt.OpData.(*ForumThreadCreateData); ok {
+			if err := preflightImageAssets(eventAssetFS(s, evt), data.Assets); err != nil {
+				return fmt.Errorf("preflight %s: %w", evt.File, err)
+			}
+		}
 		if !r.supportedOps[evt.Op] {
 			return ErrUnsupportedOperation{Op: evt.Op, EventFile: evt.File}
 		}
@@ -145,7 +154,7 @@ func (r *Runner) Apply(ctx context.Context, s *Scenario) (*ApplyResult, error) {
 
 	applied := 0
 	for _, evt := range s.Events {
-		if err := r.applyEvent(ctx, evt); err != nil {
+		if err := r.applyEvent(ctx, eventAssetFS(s, evt), evt); err != nil {
 			return nil, fmt.Errorf("apply event %s (%s): %w", evt.File, evt.Op, err)
 		}
 		applied++
@@ -158,7 +167,17 @@ func (r *Runner) Apply(ctx context.Context, s *Scenario) (*ApplyResult, error) {
 	}, nil
 }
 
-func (r *Runner) applyEvent(ctx context.Context, evt *Event) error {
+func eventAssetFS(s *Scenario, evt *Event) fs.FS {
+	if evt != nil && evt.FS != nil {
+		return evt.FS
+	}
+	if s != nil {
+		return s.FS
+	}
+	return nil
+}
+
+func (r *Runner) applyEvent(ctx context.Context, assets fs.FS, evt *Event) error {
 	switch evt.Op {
 	case "user.create":
 		data, ok := evt.OpData.(*UserCreateData)
@@ -200,7 +219,7 @@ func (r *Runner) applyEvent(ctx context.Context, evt *Event) error {
 		if !ok {
 			return fmt.Errorf("invalid operation data for forum.thread.create")
 		}
-		return r.applyForumThreadCreate(ctx, data)
+		return r.applyForumThreadCreate(ctx, assets, data)
 
 	case "forum.reply":
 		data, ok := evt.OpData.(*ForumReplyData)
@@ -208,6 +227,18 @@ func (r *Runner) applyEvent(ctx context.Context, evt *Event) error {
 			return fmt.Errorf("invalid operation data for forum.reply")
 		}
 		return r.applyForumReply(ctx, data)
+	case "news.post.create":
+		data, ok := evt.OpData.(*NewsPostCreateData)
+		if !ok {
+			return fmt.Errorf("invalid operation data for news.post.create")
+		}
+		return r.applyNewsPostCreate(ctx, data)
+	case "news.reply":
+		data, ok := evt.OpData.(*NewsReplyData)
+		if !ok {
+			return fmt.Errorf("invalid operation data for news.reply")
+		}
+		return r.applyNewsReply(ctx, data)
 
 	case "forum.thread.read":
 		data, ok := evt.OpData.(*ForumThreadReadData)
@@ -245,6 +276,69 @@ func (r *Runner) applyEvent(ctx context.Context, evt *Event) error {
 	default:
 		return ErrUnsupportedOperation{Op: evt.Op, EventFile: evt.File}
 	}
+}
+
+func (r *Runner) applyNewsPostCreate(ctx context.Context, data *NewsPostCreateData) error {
+	actorID, ok := r.refRegistry.ResolveUser(data.Actor)
+	if !ok {
+		return fmt.Errorf("cannot resolve news author %q", data.Actor)
+	}
+	id, err := r.coreData.ForUser(actorID).CreateNewsPostAt(data.LanguageID, actorID, data.Body, data.At)
+	if err != nil {
+		return fmt.Errorf("create news post: %w", err)
+	}
+	if err := r.refRegistry.Bind(RefTypeNews, data.Ref, int32(id)); err != nil {
+		return fmt.Errorf("bind news ref %q: %w", data.Ref, err)
+	}
+	return nil
+}
+
+func (r *Runner) applyNewsReply(ctx context.Context, data *NewsReplyData) error {
+	actorID, ok := r.refRegistry.ResolveUser(data.Actor)
+	if !ok {
+		return fmt.Errorf("cannot resolve news reply author %q", data.Actor)
+	}
+	value, ok := r.refRegistry.Resolve(RefTypeNews, data.News)
+	if !ok {
+		return fmt.Errorf("cannot resolve news post %q", data.News)
+	}
+	postID, ok := value.(int32)
+	if !ok {
+		return fmt.Errorf("news ref %q has invalid ID", data.News)
+	}
+	actorCD := r.coreData.ForUser(actorID)
+	id, threadInfo, err := actorCD.CreateNewsReplyAt(actorID, postID, data.LanguageID, data.Body, data.At)
+	if err != nil {
+		return fmt.Errorf("create news reply: %w", err)
+	}
+	username := ""
+	if user := actorCD.UserByID(actorID); user != nil {
+		username = user.Username.String
+	}
+	newsPath := fmt.Sprintf("/news/news/%d", postID)
+	if err := actorCD.HandleThreadUpdated(ctx, common.ThreadUpdatedEvent{
+		ThreadID:             threadInfo.ThreadID,
+		TopicID:              threadInfo.TopicID,
+		CommentID:            int32(id),
+		LabelItem:            "news",
+		LabelItemID:          postID,
+		CommentText:          data.Body,
+		CommentURL:           actorCD.AbsoluteURL(newsPath),
+		PostURL:              actorCD.AbsoluteURL(newsPath),
+		Username:             username,
+		ClearUnreadForOthers: true,
+		MarkThreadRead:       true,
+		IncludePostCount:     true,
+		IncludeSearch:        true,
+	}); err != nil {
+		return fmt.Errorf("apply news reply side effects: %w", err)
+	}
+	if data.Ref != "" {
+		if err := r.refRegistry.Bind(RefTypePost, data.Ref, int32(id)); err != nil {
+			return fmt.Errorf("bind reply ref %q: %w", data.Ref, err)
+		}
+	}
+	return nil
 }
 
 func (r *Runner) applyUserCreate(ctx context.Context, data *UserCreateData) error {
@@ -348,7 +442,7 @@ func (r *Runner) resolveInt32Ref(typ RefType, symbol string) (int32, bool) {
 	}
 }
 
-func (r *Runner) applyForumThreadCreate(ctx context.Context, data *ForumThreadCreateData) error {
+func (r *Runner) applyForumThreadCreate(ctx context.Context, assets fs.FS, data *ForumThreadCreateData) error {
 	actorID, ok := r.refRegistry.ResolveUser(data.Actor)
 	if !ok {
 		return fmt.Errorf("cannot resolve actor %q", data.Actor)
@@ -358,8 +452,12 @@ func (r *Runner) applyForumThreadCreate(ctx context.Context, data *ForumThreadCr
 		return fmt.Errorf("cannot resolve topic %q", data.Topic)
 	}
 	actorCD := r.coreData.ForUser(actorID)
+	text, err := withScenarioImageAssets(assets, actorCD, actorID, data.Body, data.Assets)
+	if err != nil {
+		return fmt.Errorf("store scenario image assets: %w", err)
+	}
 	result, err := actorCD.CreateForumThread(ctx, common.CreateForumThreadParams{
-		ActorID: actorID, TopicID: topicID, Text: data.Body, At: data.At,
+		ActorID: actorID, TopicID: topicID, Text: text, At: data.At,
 		SynchronousSideEffects: true,
 	})
 	if err != nil {
@@ -371,6 +469,55 @@ func (r *Runner) applyForumThreadCreate(ctx context.Context, data *ForumThreadCr
 		}
 	}
 	return nil
+}
+
+func preflightImageAssets(assets fs.FS, assetPaths []string) error {
+	for _, assetPath := range assetPaths {
+		cleanPath, err := ValidateAsset(assets, assetPath)
+		if err != nil {
+			return err
+		}
+		if assets == nil {
+			return fmt.Errorf("asset filesystem is unavailable for %q", cleanPath)
+		}
+		data, err := fs.ReadFile(assets, cleanPath)
+		if err != nil {
+			return fmt.Errorf("read asset %q: %w", cleanPath, err)
+		}
+		if _, err := common.PrepareImageUpload(data, path.Base(cleanPath)); err != nil {
+			return fmt.Errorf("validate image asset %q: %w", cleanPath, err)
+		}
+	}
+	return nil
+}
+
+func withScenarioImageAssets(assets fs.FS, actorCD *common.CoreData, actorID int32, body string, assetPaths []string) (string, error) {
+	if len(assetPaths) == 0 {
+		return body, nil
+	}
+	imageRefs := make([]string, 0, len(assetPaths))
+	for _, assetPath := range assetPaths {
+		cleanPath, err := ValidateAsset(assets, assetPath)
+		if err != nil {
+			return "", err
+		}
+		if assets == nil {
+			return "", fmt.Errorf("asset filesystem is unavailable for %q", cleanPath)
+		}
+		data, err := fs.ReadFile(assets, cleanPath)
+		if err != nil {
+			return "", fmt.Errorf("read asset %q: %w", cleanPath, err)
+		}
+		filename, err := actorCD.StoreUploadedImage(data, path.Base(cleanPath), actorID)
+		if err != nil {
+			return "", fmt.Errorf("upload asset %q: %w", cleanPath, err)
+		}
+		imageRefs = append(imageRefs, "[img=image:"+filename+"]")
+	}
+	if body == "" {
+		return strings.Join(imageRefs, "\n"), nil
+	}
+	return body + "\n\n" + strings.Join(imageRefs, "\n"), nil
 }
 
 func (r *Runner) applyForumReply(ctx context.Context, data *ForumReplyData) error {

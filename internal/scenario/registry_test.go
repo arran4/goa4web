@@ -67,7 +67,7 @@ func TestOperationRegistry(t *testing.T) {
 	reg := DefaultRegistry()
 	ops := reg.RegisteredOperations()
 	// Verify operations are returned sorted
-	expected := []string{"forum.label.add", "forum.label.remove", "forum.post", "forum.reply", "forum.reply.edit", "forum.subscribe", "forum.thread.create", "forum.thread.read", "forum.unsubscribe", "notification.dismiss", "private-forum.create", "private-forum.edit", "user.create", "user.enable", "user.grant", "user.role.assign"}
+	expected := []string{"forum.label.add", "forum.label.remove", "forum.post", "forum.reply", "forum.reply.edit", "forum.subscribe", "forum.thread.create", "forum.thread.read", "forum.unsubscribe", "notification.dismiss", "news.post.create", "news.reply", "private-forum.create", "private-forum.edit", "user.create", "user.enable", "user.grant", "user.role.assign"}
 	if len(ops) != len(expected) {
 		t.Fatalf("expected %d operations, got %d: %v", len(expected), len(ops), ops)
 	}

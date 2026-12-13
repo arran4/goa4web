@@ -473,7 +473,7 @@ func (s *sqliteQuerier) AdminCreateForumCategory(ctx context.Context, arg AdminC
 func (s *sqliteQuerier) AdminCreateForumTopic(ctx context.Context, arg AdminCreateForumTopicParams) (int64, error) {
 	res, err := s.q.AdminCreateForumTopic(ctx, dbsqlite.AdminCreateForumTopicParams{
 		ForumcategoryID: int64(arg.ForumcategoryID),
-		LanguageID:      sql.NullInt64{Int64: int64(arg.LanguageID.Int32), Valid: arg.LanguageID.Valid},
+		LanguageID:      arg.LanguageID,
 		Title:           arg.Title,
 		Description:     arg.Description,
 		Handler:         arg.Handler,
@@ -4511,29 +4511,6 @@ func (s *sqliteQuerier) EnsureExternalLink(ctx context.Context, url string) (sql
 	return res, nil
 }
 
-func (s *sqliteQuerier) GetAPIKeyByHash(ctx context.Context, apiKey string) (*ApiKey, error) {
-	res, err := s.q.GetAPIKeyByHash(ctx, apiKey)
-	if err != nil {
-		return nil, err
-	}
-	return func(v *dbsqlite.ApiKey) *ApiKey {
-		if v == nil {
-			return nil
-		}
-		return &ApiKey{
-			ID:           int32(v.ID),
-			UsersIdusers: int32(v.UsersIdusers),
-			ApiKey:       v.ApiKey,
-			Name:         v.Name,
-			Scopes:       v.Scopes,
-			ExpiresAt:    v.ExpiresAt,
-			LastUsedAt:   v.LastUsedAt,
-			CreatedAt:    v.CreatedAt,
-			RevokedAt:    v.RevokedAt,
-		}
-	}(res), nil
-}
-
 func (s *sqliteQuerier) GetActiveAnnouncementWithNewsForLister(ctx context.Context, arg GetActiveAnnouncementWithNewsForListerParams) (*GetActiveAnnouncementWithNewsForListerRow, error) {
 	res, err := s.q.GetActiveAnnouncementWithNewsForLister(ctx, dbsqlite.GetActiveAnnouncementWithNewsForListerParams{
 		ListerID: int64(arg.ListerID),
@@ -6557,6 +6534,17 @@ func (s *sqliteQuerier) GetNotificationForLister(ctx context.Context, arg GetNot
 			ReadAt:           v.ReadAt,
 		}
 	}(res), nil
+}
+
+func (s *sqliteQuerier) GetNotificationIDByActivityForLister(ctx context.Context, arg GetNotificationIDByActivityForListerParams) (int32, error) {
+	res, err := s.q.GetNotificationIDByActivityForLister(ctx, dbsqlite.GetNotificationIDByActivityForListerParams{
+		ListerID:    int64(arg.ListerID),
+		ActivityKey: arg.ActivityKey,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int32(res), nil
 }
 
 func (s *sqliteQuerier) GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (*UserPasskey, error) {
@@ -9994,6 +9982,29 @@ func (s *sqliteQuerier) SystemDeleteWritingSearch(ctx context.Context) error {
 
 func (s *sqliteQuerier) SystemDeleteWritingSearchByWritingID(ctx context.Context, writingID int32) error {
 	return s.q.SystemDeleteWritingSearchByWritingID(ctx, int64(writingID))
+}
+
+func (s *sqliteQuerier) SystemGetActiveAPIKeyByHash(ctx context.Context, apiKey string) (*ApiKey, error) {
+	res, err := s.q.SystemGetActiveAPIKeyByHash(ctx, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	return func(v *dbsqlite.ApiKey) *ApiKey {
+		if v == nil {
+			return nil
+		}
+		return &ApiKey{
+			ID:           int32(v.ID),
+			UsersIdusers: int32(v.UsersIdusers),
+			ApiKey:       v.ApiKey,
+			Name:         v.Name,
+			Scopes:       v.Scopes,
+			ExpiresAt:    v.ExpiresAt,
+			LastUsedAt:   v.LastUsedAt,
+			CreatedAt:    v.CreatedAt,
+			RevokedAt:    v.RevokedAt,
+		}
+	}(res), nil
 }
 
 func (s *sqliteQuerier) SystemGetAllBlogsForIndex(ctx context.Context) ([]*SystemGetAllBlogsForIndexRow, error) {

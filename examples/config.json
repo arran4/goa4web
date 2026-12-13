@@ -33,7 +33,7 @@
   "FEEDS_ENABLED": "true",
   "FORUM_POST_APPEND_WINDOW": "60",
   "HOST": "",
-  "HOSTNAME": "",
+  "HOSTNAME": "agent-sandbox-goa4web",
   "HSTS_HEADER": "max-age=63072000; includeSubDomains",
   "IMAGE_CACHE_DIR": ".data/cache",
   "IMAGE_CACHE_FETCH_MAX_RETRIES": "3",

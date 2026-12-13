@@ -3,7 +3,8 @@ FROM golang:1.22-alpine AS build
 RUN apk add --no-cache ca-certificates
 WORKDIR /src
 COPY . .
-RUN go build -tags=ses -o /goa4web ./cmd/goa4web
+ARG GO_BUILD_TAGS=""
+RUN go build ${GO_BUILD_TAGS:+-tags="${GO_BUILD_TAGS}"} -o /goa4web ./cmd/goa4web
 
 FROM alpine:3.20 AS runtime
 RUN addgroup -S goa4web && adduser -S -G goa4web -u 65532 goa4web \

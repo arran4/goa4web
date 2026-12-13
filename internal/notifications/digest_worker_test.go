@@ -182,9 +182,9 @@ func TestNotificationDigestWorker_MarksDigestEmailAutomatic(t *testing.T) {
 	cfg.EmailFrom = "from@example.com"
 	n := New(WithQueries(q), WithConfig(cfg))
 	userID := int32(101)
-	rows := sqlmock.NewRows([]string{"id", "users_idusers", "link", "message", "created_at", "read_at"}).
-		AddRow(1, userID, "/link", "Test Notification", time.Now(), nil)
-	mock.ExpectQuery("SELECT id, users_idusers").
+	rows := sqlmock.NewRows([]string{"id", "users_idusers", "link", "message", "activity_key", "priority", "resource_type", "resource_id", "activity_position", "created_at", "read_at"}).
+		AddRow(1, userID, "/link", "Test Notification", nil, 0, nil, nil, nil, time.Now(), nil)
+	mock.ExpectQuery("SELECT notifications").
 		WithArgs(userID, sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(rows)
 	mock.ExpectExec("INSERT INTO digest_deliveries").

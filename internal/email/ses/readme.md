@@ -1,8 +1,16 @@
 # AWS SES email provider
 
-SES is an optional email backend registered into an `email.Registry`. Build with
-`-tags ses` for the AWS implementation; without that tag registration installs a
-stub that reports that SES was not compiled.
+SES is an opt-in email backend registered into an `email.Registry`. Normal,
+GoReleaser, and Docker builds exclude SES by default; build with `-tags ses` (or
+`--build-arg GO_BUILD_TAGS=ses` for Docker) for the AWS implementation. Without
+that tag, registration installs a stub whose `ProviderFromConfig` call fails
+immediately with an error explaining that `-tags ses` is required.
+
+On-demand tests:
+
+```bash
+go test -tags 'nosqlite,ses' ./internal/email/...
+```
 
 ```go
 registry := email.NewRegistry()

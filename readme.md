@@ -185,16 +185,37 @@ configuration keys.
 
 ## Email Provider Configuration
 
-The application supports multiple email backends. Choose one by setting `EMAIL_PROVIDER`:
+The application supports multiple email backends. Choose one by setting `EMAIL_PROVIDER` (email delivery is disabled when `EMAIL_PROVIDER` is unset):
 
-- `ses` (default): Amazon SES. Requires valid AWS credentials and `AWS_REGION`.
-  The provider is built only when the `ses` build tag is enabled.
 - `smtp`: Standard SMTP server using `SMTP_HOST`, optional `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_AUTH`, `SMTP_STARTTLS` and `SMTP_TLS`.
 - `local`: Uses the local `sendmail` binary.
 - `jmap`: Sends mail using JMAP. Requires `JMAP_ENDPOINT`, `JMAP_USER`, and `JMAP_PASS`.
   When `JMAP_ACCOUNT` or `JMAP_IDENTITY` are omitted they are discovered from the JMAP session.
-- `sendgrid`: Uses the SendGrid API. Requires the `sendgrid` build tag and a `SENDGRID_KEY`.
 - `log`: Writes emails to the application log.
+- `ses` *(opt-in build tag)*: Amazon SES. Requires building with `-tags ses`, AWS credentials, and `AWS_REGION`.
+- `sendgrid` *(opt-in build tag)*: SendGrid API. Requires building with `-tags sendgrid` and `SENDGRID_KEY`.
+
+### Building and testing opt-in email providers (`ses` / `sendgrid`)
+
+Normal, GoReleaser, and container builds compile without `ses` or `sendgrid` by default. Selecting an uncompiled optional provider at runtime returns an explicit error instead of falling back or dropping mail silently. Existing SES users (and SendGrid users) can opt in explicitly:
+
+```bash
+# Build binary with SES and/or SendGrid enabled
+go build -tags ses -o goa4web ./cmd/goa4web
+go build -tags sendgrid -o goa4web ./cmd/goa4web
+go build -tags 'ses,sendgrid' -o goa4web ./cmd/goa4web
+
+# Build Docker image with SES enabled
+docker build --build-arg GO_BUILD_TAGS=ses -t goa4web .
+
+# Run optional provider vet and tests on demand
+go vet -tags 'nosqlite,ses' ./...
+go vet -tags 'nosqlite,sendgrid' ./...
+go test -tags 'nosqlite,ses' ./internal/email/...
+go test -tags 'nosqlite,sendgrid' ./internal/email/...
+```
+
+GitHub Actions can also run all optional-provider build-tag checks on demand via `workflow_dispatch` with `optional_email_providers=true`.
 
 When connecting to port `465` set `SMTP_TLS=true` and `SMTP_STARTTLS=false`. Enable only one of these options.
 
@@ -249,7 +270,7 @@ You can supply settings on the command line, in a config file or via environment
 | --- | --- | --- | --- | --- |
 | `DB_CONN` | `--db-conn` | Yes | - | Database connection string. |
 | `DB_DRIVER` | `--db-driver` | Yes | `mysql` | Database driver name. |
-| `EMAIL_PROVIDER` | `--email-provider` | No | `ses` | Selects the mail sending backend. |
+| `EMAIL_PROVIDER` | `--email-provider` | No | - | Selects the mail sending backend (`smtp`, `jmap`, `local`, `log`; opt-in `-tags ses` / `-tags sendgrid`: `ses`, `sendgrid`). |
 | `EMAIL_FROM` | `--email-from` | No | - | Default From address for outgoing mail. Must be a valid RFC 5322 address. |
 | `EMAIL_SIGNOFF` | `--email-signoff` | No | - | Optional sign off text appended to emails. |
 | `SMTP_HOST` | `--smtp-host` | No | - | SMTP server hostname. |

@@ -2,7 +2,13 @@
 
 ## Purpose
 
-Package `sendgrid` provides concrete implementations or abstractions for the `sendgrid` email provider/protocol. This allows Goa4Web to dynamically support multiple email sending and receiving strategies (e.g., SES, SendGrid, SMTP, or local mock for testing).
+Package `sendgrid` provides an opt-in email backend using the SendGrid API.
+Normal, GoReleaser, and Docker builds exclude SendGrid by default; build with
+`-tags sendgrid` for the real provider. Without that tag, registration installs
+a stub whose `ProviderFromConfig` call fails immediately with an error
+explaining that `-tags sendgrid` is required.
+
+On-demand tests: `go test -tags 'nosqlite,sendgrid' ./internal/email/...`.
 
 ## Why It Exists
 

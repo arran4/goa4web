@@ -577,6 +577,7 @@ type Querier interface {
 	SystemCheckGrant(ctx context.Context, arg SystemCheckGrantParams) (int64, error)
 	SystemCheckRoleGrant(ctx context.Context, arg SystemCheckRoleGrantParams) (int64, error)
 	SystemClaimDurableJobByID(ctx context.Context, arg SystemClaimDurableJobByIDParams) (int64, error)
+	SystemClaimForumReplyEmailWindow(ctx context.Context, arg SystemClaimForumReplyEmailWindowParams) (int64, error)
 	SystemClearContentLabelStatus(ctx context.Context, arg SystemClearContentLabelStatusParams) error
 	SystemClearContentPrivateLabel(ctx context.Context, arg SystemClearContentPrivateLabelParams) error
 	SystemClearJobCooldownWindow(ctx context.Context, arg SystemClearJobCooldownWindowParams) error
@@ -642,6 +643,7 @@ type Querier interface {
 	SystemGetBlogEntryByID(ctx context.Context, idblogs int64) (*SystemGetBlogEntryByIDRow, error)
 	SystemGetCommentTextForSearchIndex(ctx context.Context, idcomments int64) (*SystemGetCommentTextForSearchIndexRow, error)
 	SystemGetDeadLetter(ctx context.Context, id int64) (*DeadLetter, error)
+	SystemGetDueForumReplyEmailWindow(ctx context.Context, arg SystemGetDueForumReplyEmailWindowParams) (*SystemGetDueForumReplyEmailWindowRow, error)
 	SystemGetDurableJobByID(ctx context.Context, id int64) (*DurableJob, error)
 	SystemGetFAQQuestions(ctx context.Context) ([]*Faq, error)
 	SystemGetForumTopicByTitle(ctx context.Context, title sql.NullString) (*Forumtopic, error)
@@ -685,6 +687,7 @@ type Querier interface {
 	SystemListCommentAppendsByCommentID(ctx context.Context, commentID int64) ([]*CommentAppend, error)
 	SystemListCommentsByThreadID(ctx context.Context, forumthreadID int64) ([]*SystemListCommentsByThreadIDRow, error)
 	SystemListDeadLetters(ctx context.Context, limit int64) ([]*DeadLetter, error)
+	SystemListEligibleForumReplyEmailThreads(ctx context.Context, arg SystemListEligibleForumReplyEmailThreadsParams) ([]*SystemListEligibleForumReplyEmailThreadsRow, error)
 	// SystemListLanguages lists all languages.
 	SystemListLanguages(ctx context.Context) ([]*Language, error)
 	SystemListPendingEmails(ctx context.Context, arg SystemListPendingEmailsParams) ([]*SystemListPendingEmailsRow, error)
@@ -697,6 +700,7 @@ type Querier interface {
 	SystemListWritingCategories(ctx context.Context, arg SystemListWritingCategoriesParams) ([]*WritingCategory, error)
 	SystemLockActiveDurableJobLease(ctx context.Context, arg SystemLockActiveDurableJobLeaseParams) (int64, error)
 	SystemMarkDigestDeliveryAcknowledgedForPendingEmail(ctx context.Context, pendingEmailID int64) error
+	SystemMarkForumReplyEmailWindowSent(ctx context.Context, arg SystemMarkForumReplyEmailWindowSentParams) error
 	SystemMarkPasswordResetVerified(ctx context.Context, id int64) error
 	SystemMarkPendingEmailSent(ctx context.Context, id int64) error
 	SystemMarkSearchTargetIndexed(ctx context.Context, arg SystemMarkSearchTargetIndexedParams) (int64, error)
@@ -705,6 +709,7 @@ type Querier interface {
 	SystemPurgeDeadLettersBefore(ctx context.Context, createdAt time.Time) error
 	// Remove password reset entries that have expired or were already verified
 	SystemPurgePasswordResetsBefore(ctx context.Context, createdAt time.Time) (sql.Result, error)
+	SystemQueueForumReplyEmailActivity(ctx context.Context, arg SystemQueueForumReplyEmailActivityParams) error
 	SystemQueueObservedExternalLinkJob(ctx context.Context, arg SystemQueueObservedExternalLinkJobParams) (int64, error)
 	SystemQueuePendingImageCacheJobs(ctx context.Context, arg SystemQueuePendingImageCacheJobsParams) (int64, error)
 	SystemRebuildForumTopicMetaByID(ctx context.Context, idforumtopic int64) error
@@ -714,6 +719,7 @@ type Querier interface {
 	SystemRenewDurableJobLease(ctx context.Context, arg SystemRenewDurableJobLeaseParams) (int64, error)
 	SystemReopenThreadUnreadLabelForNewerActivity(ctx context.Context, arg SystemReopenThreadUnreadLabelForNewerActivityParams) error
 	SystemRetryDurableJobFenced(ctx context.Context, arg SystemRetryDurableJobFencedParams) (int64, error)
+	SystemSealForumReplyEmailWindow(ctx context.Context, arg SystemSealForumReplyEmailWindowParams) (int64, error)
 	SystemSetBlogLastIndex(ctx context.Context, id int64) error
 	SystemSetCommentLastIndex(ctx context.Context, idcomments int64) error
 	SystemSetForumTopicHandlerByID(ctx context.Context, arg SystemSetForumTopicHandlerByIDParams) error
@@ -722,6 +728,7 @@ type Querier interface {
 	SystemSetSiteNewsLastIndex(ctx context.Context, idsitenews int64) error
 	SystemSetWritingLastIndex(ctx context.Context, idwriting int64) error
 	SystemSummarizeAdminJobFailureNotification(ctx context.Context, arg SystemSummarizeAdminJobFailureNotificationParams) error
+	SystemSuppressForumReplyEmailWindow(ctx context.Context, arg SystemSuppressForumReplyEmailWindowParams) (int64, error)
 	SystemUpdateDeadLetter(ctx context.Context, arg SystemUpdateDeadLetterParams) error
 	SystemUpdateForumTopicTitleAndDescription(ctx context.Context, arg SystemUpdateForumTopicTitleAndDescriptionParams) error
 	SystemUpdateVerificationCode(ctx context.Context, arg SystemUpdateVerificationCodeParams) error

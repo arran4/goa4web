@@ -437,7 +437,7 @@ func TestServerEndToEndWithSQLite(t *testing.T) {
 
 	// 7. Test write path: Insert a new comment using queries on SQLite
 	querier := srv.Queries
-	newCommentID, err := querier.CreateCommentInSectionForCommenter(ctx, db.CreateCommentInSectionForCommenterParams{
+	insertedComment, err := querier.CreateCommentInSectionForCommenter(ctx, db.CreateCommentInSectionForCommenterParams{
 		CommenterID:   sql.NullInt32{Int32: 2, Valid: true},
 		ForumthreadID: 1,
 		LanguageID:    sql.NullInt32{Int32: 1, Valid: true},
@@ -450,6 +450,10 @@ func TestServerEndToEndWithSQLite(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("failed to insert comment into SQLite: %v", err)
+	}
+	newCommentID, err := insertedComment.LastInsertId()
+	if err != nil {
+		t.Fatalf("retrieve inserted comment ID: %v", err)
 	}
 	if newCommentID <= 0 {
 		t.Fatalf("invalid new comment id: %d", newCommentID)
@@ -483,9 +487,9 @@ func TestServerEndToEndWithSQLite(t *testing.T) {
 		t.Fatalf("failed to create API key in SQLite: %v", err)
 	}
 
-	fetchedKey, err := srv.Queries.GetAPIKeyByHash(ctx, "hash-12345-test-key")
+	fetchedKey, err := srv.Queries.SystemGetActiveAPIKeyByHash(ctx, "hash-12345-test-key")
 	if err != nil {
-		t.Fatalf("failed to retrieve API key in SQLite (GetAPIKeyByHash): %v", err)
+		t.Fatalf("failed to retrieve API key in SQLite (SystemGetActiveAPIKeyByHash): %v", err)
 	}
 	if fetchedKey.Name != "test-sqlite-api-key" {
 		t.Errorf("expected API key name 'test-sqlite-api-key', got %q", fetchedKey.Name)

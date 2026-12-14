@@ -7,6 +7,3 @@ import (
 
 // LiveEventsJS serves the JavaScript used for WebSocket live-event updates.
 var LiveEventsJS = handlers.StaticAssetHandler("live-events.js", "application/javascript", templates.GetLiveEventsJSData)
-
-// NotificationsJS serves the legacy JavaScript endpoint for notification updates.
-var NotificationsJS = handlers.StaticAssetHandler("notifications.js", "application/javascript", templates.GetNotificationsJSData)

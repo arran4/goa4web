@@ -67,7 +67,7 @@ func isTransientReadStateTxError(err error) bool {
 
 func runReadStateTxWithRetry(ctx context.Context, fn func() error) error {
 	var err error
-	for attempt := 0; attempt < readStateTxMaxAttempts; attempt++ {
+	for attempt := range readStateTxMaxAttempts {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

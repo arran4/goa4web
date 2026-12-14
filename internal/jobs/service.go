@@ -315,7 +315,7 @@ func (s *Service) ClaimNext(ctx context.Context, owner string, jobTypes ...strin
 		return nil, nil
 	}
 	now := s.now()
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		var candidate *db.DurableJob
 		var err error
 		if len(jobTypes) > 0 {
@@ -721,10 +721,7 @@ func retryBackoff(jobType string, attempts int32) time.Duration {
 	if attempts < 1 {
 		attempts = 1
 	}
-	shift := attempts - 1
-	if shift > 6 {
-		shift = 6
-	}
+	shift := min(attempts-1, 6)
 	d := 5 * time.Second << shift
 	if d > 5*time.Minute {
 		return 5 * time.Minute

@@ -11,9 +11,11 @@ CREATE TABLE forum_reply_email_activities (
     lease_until BIGINT NOT NULL DEFAULT 0,
     attempted_at BIGINT DEFAULT NULL,
     sent_at BIGINT DEFAULT NULL,
+    attempt_count INT NOT NULL DEFAULT 0,
+    next_attempt_at BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (recipient_id, activity_position)
 );
-CREATE INDEX forum_reply_email_due ON forum_reply_email_activities (attempted_at, window_end, lease_until, recipient_id);
+CREATE INDEX forum_reply_email_due ON forum_reply_email_activities (sent_at, attempted_at, window_end, lease_until, next_attempt_at, recipient_id);
 CREATE INDEX forum_reply_email_window ON forum_reply_email_activities (recipient_id, window_end, lease_token);
 UPDATE schema_version SET version = 106;
 

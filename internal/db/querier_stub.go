@@ -37,13 +37,13 @@ type QuerierStub struct {
 	AppendCommentInSectionForCommenterFn   func(context.Context, AppendCommentInSectionForCommenterParams) (int64, error)
 	SystemHasOtherUserReadItemAtOrBeyondFn func(context.Context, SystemHasOtherUserReadItemAtOrBeyondParams) (bool, error)
 
-	CreateAPIKeyStub            func(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
-	GetAPIKeyByHashStub         func(ctx context.Context, apiKey string) (*ApiKey, error)
-	ListAPIKeysByUserStub       func(ctx context.Context, usersIdusers int32) ([]*ApiKey, error)
-	UpdateAPIKeyLastUsedStub    func(ctx context.Context, id int32) error
-	RevokeAPIKeyStub            func(ctx context.Context, arg RevokeAPIKeyParams) error
-	InsertPasskeyStub           func(ctx context.Context, arg InsertPasskeyParams) error
-	UpdatePasskeyAfterLoginStub func(ctx context.Context, arg UpdatePasskeyAfterLoginParams) error
+	CreateAPIKeyStub                func(ctx context.Context, arg CreateAPIKeyParams) (int64, error)
+	SystemGetActiveAPIKeyByHashStub func(ctx context.Context, apiKey string) (*ApiKey, error)
+	ListAPIKeysByUserStub           func(ctx context.Context, usersIdusers int32) ([]*ApiKey, error)
+	UpdateAPIKeyLastUsedStub        func(ctx context.Context, id int32) error
+	RevokeAPIKeyStub                func(ctx context.Context, arg RevokeAPIKeyParams) error
+	InsertPasskeyStub               func(ctx context.Context, arg InsertPasskeyParams) error
+	UpdatePasskeyAfterLoginStub     func(ctx context.Context, arg UpdatePasskeyAfterLoginParams) error
 
 	ListVisibleNotificationEntriesForListerFn func(context.Context, ListVisibleNotificationEntriesForListerParams) ([]*ListVisibleNotificationEntriesForListerRow, error)
 	SystemCountDigestDeliveryMembersFn        func(context.Context, int32) (int64, error)
@@ -95,6 +95,10 @@ type QuerierStub struct {
 	AdminScrubCommentCalls []AdminScrubCommentParams
 	AdminScrubCommentErr   error
 	AdminScrubCommentFn    func(context.Context, AdminScrubCommentParams) error
+
+	AdminUpdateCommentTextCalls []AdminUpdateCommentTextParams
+	AdminUpdateCommentTextErr   error
+	AdminUpdateCommentTextFn    func(context.Context, AdminUpdateCommentTextParams) error
 
 	AdminArchiveCommentCalls []AdminArchiveCommentParams
 	AdminArchiveCommentErr   error
@@ -251,13 +255,15 @@ type QuerierStub struct {
 	SystemGetLastNotificationForRecipientByMessageErr   error
 	SystemGetLastNotificationForRecipientByMessageCalls []SystemGetLastNotificationForRecipientByMessageParams
 
-	SystemCreateNotificationErr                    error
-	SystemCreateNotificationCalls                  []SystemCreateNotificationParams
-	SystemCreateNotificationForActivityErr         error
-	SystemCreateNotificationForActivityCalls       []SystemCreateNotificationForActivityParams
-	SystemAcknowledgeNotificationsForResourceErr   error
-	SystemAcknowledgeNotificationsForResourceCalls []SystemAcknowledgeNotificationsForResourceParams
-	SystemAcknowledgeNotificationsForResourceFn    func(context.Context, SystemAcknowledgeNotificationsForResourceParams) error
+	SystemCreateNotificationErr                     error
+	SystemCreateNotificationCalls                   []SystemCreateNotificationParams
+	SystemRecordAdminJobFailureNotificationCalls    []SystemRecordAdminJobFailureNotificationParams
+	SystemSummarizeAdminJobFailureNotificationCalls []SystemSummarizeAdminJobFailureNotificationParams
+	SystemCreateNotificationForActivityErr          error
+	SystemCreateNotificationForActivityCalls        []SystemCreateNotificationForActivityParams
+	SystemAcknowledgeNotificationsForResourceErr    error
+	SystemAcknowledgeNotificationsForResourceCalls  []SystemAcknowledgeNotificationsForResourceParams
+	SystemAcknowledgeNotificationsForResourceFn     func(context.Context, SystemAcknowledgeNotificationsForResourceParams) error
 
 	GetContentReadMarkerCalls []GetContentReadMarkerParams
 	GetContentReadMarkerRow   *GetContentReadMarkerRow
@@ -523,11 +529,6 @@ type QuerierStub struct {
 	ListExpiredExternalImageCacheEntriesReturns []*ImageCacheEntry
 	ListExpiredExternalImageCacheEntriesErr     error
 	ListExpiredExternalImageCacheEntriesFn      func(context.Context, ListExpiredExternalImageCacheEntriesParams) ([]*ImageCacheEntry, error)
-
-	ListDuePendingImageCacheEntriesCalls   []ListDuePendingImageCacheEntriesParams
-	ListDuePendingImageCacheEntriesReturns []*ImageCacheEntry
-	ListDuePendingImageCacheEntriesErr     error
-	ListDuePendingImageCacheEntriesFn      func(context.Context, ListDuePendingImageCacheEntriesParams) ([]*ImageCacheEntry, error)
 
 	ListOldestUsedImageCacheEntriesCalls   []int32
 	ListOldestUsedImageCacheEntriesReturns []*ImageCacheEntry
@@ -2694,6 +2695,22 @@ func (s *QuerierStub) SystemCreateNotification(ctx context.Context, arg SystemCr
 	return s.SystemCreateNotificationErr
 }
 
+// SystemRecordAdminJobFailureNotification records a failure aggregate write.
+func (s *QuerierStub) SystemRecordAdminJobFailureNotification(_ context.Context, arg SystemRecordAdminJobFailureNotificationParams) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SystemRecordAdminJobFailureNotificationCalls = append(s.SystemRecordAdminJobFailureNotificationCalls, arg)
+	return nil
+}
+
+// SystemSummarizeAdminJobFailureNotification records a failure summary update.
+func (s *QuerierStub) SystemSummarizeAdminJobFailureNotification(_ context.Context, arg SystemSummarizeAdminJobFailureNotificationParams) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.SystemSummarizeAdminJobFailureNotificationCalls = append(s.SystemSummarizeAdminJobFailureNotificationCalls, arg)
+	return nil
+}
+
 // SystemCreateNotificationForActivity records the activity-keyed notification upsert.
 func (s *QuerierStub) SystemCreateNotificationForActivity(ctx context.Context, arg SystemCreateNotificationForActivityParams) error {
 	s.mu.Lock()
@@ -3298,19 +3315,6 @@ func (s *QuerierStub) ListExpiredExternalImageCacheEntries(ctx context.Context, 
 	return ret, err
 }
 
-func (s *QuerierStub) ListDuePendingImageCacheEntries(ctx context.Context, arg ListDuePendingImageCacheEntriesParams) ([]*ImageCacheEntry, error) {
-	s.mu.Lock()
-	s.ListDuePendingImageCacheEntriesCalls = append(s.ListDuePendingImageCacheEntriesCalls, arg)
-	fn := s.ListDuePendingImageCacheEntriesFn
-	ret := s.ListDuePendingImageCacheEntriesReturns
-	err := s.ListDuePendingImageCacheEntriesErr
-	s.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, arg)
-	}
-	return ret, err
-}
-
 func (s *QuerierStub) ListOldestUsedImageCacheEntries(ctx context.Context, limit int32) ([]*ImageCacheEntry, error) {
 	s.mu.Lock()
 	s.ListOldestUsedImageCacheEntriesCalls = append(s.ListOldestUsedImageCacheEntriesCalls, limit)
@@ -3527,9 +3531,9 @@ func (q *QuerierStub) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) 
 	return 0, nil
 }
 
-func (q *QuerierStub) GetAPIKeyByHash(ctx context.Context, apiKey string) (*ApiKey, error) {
-	if q.GetAPIKeyByHashStub != nil {
-		return q.GetAPIKeyByHashStub(ctx, apiKey)
+func (q *QuerierStub) SystemGetActiveAPIKeyByHash(ctx context.Context, apiKey string) (*ApiKey, error) {
+	if q.SystemGetActiveAPIKeyByHashStub != nil {
+		return q.SystemGetActiveAPIKeyByHashStub(ctx, apiKey)
 	}
 	return nil, nil
 }

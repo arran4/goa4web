@@ -495,8 +495,6 @@ var (
 	// GetPasteImageJSData returns the JavaScript that enables image pasting.
 	GetPasteImageJSData = GetAssetData("pasteimg.js")
 
-	// GetNotificationsJSData returns the JavaScript used for real-time notification updates.
-	GetNotificationsJSData = GetAssetData("notifications.js")
 	// GetLiveEventsJSData returns the JavaScript used for real-time live-event updates.
 	GetLiveEventsJSData = GetAssetData("live-events.js")
 

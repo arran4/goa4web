@@ -19,6 +19,12 @@ const (
 	replyEmailLease = 2 * time.Minute
 	// replyEmailThreadsPerMessage bounds the number of thread links in one summary.
 	replyEmailThreadsPerMessage = 20
+	// replyEmailMaxClaims bounds preparation claims after repeated worker stops.
+	replyEmailMaxClaims = 5
+	// replyEmailMaxSendAttempts allows an initial send plus one retry after an ambiguous outcome.
+	replyEmailMaxSendAttempts = 2
+	// replyEmailRetryBackoff waits before retrying an uncertain provider outcome.
+	replyEmailRetryBackoff = 5 * time.Minute
 )
 
 // WithReplyEmailClock supplies a clock shared by the reply email enqueue and worker.
@@ -65,8 +71,8 @@ type replyEmailSummary struct {
 
 // ProcessForumReplyEmailWindow sends at most one due optional reply summary.
 // A durable lease covers preparation, and the send is fenced before calling the
-// provider. A provider error can mean the remote server accepted the message, so
-// automatic recovery only retries work that stopped before the send fence.
+// provider. Ambiguous provider failures retry once after backoff under a fresh
+// claim with full eligibility rechecks, and known accepted batches never resend.
 func (n *Notifier) ProcessForumReplyEmailWindow(ctx context.Context) error {
 	if n.Config == nil || !n.Config.EmailEnabled || n.Queries == nil || n.EmailProvider == nil {
 		return nil
@@ -76,7 +82,9 @@ func (n *Notifier) ProcessForumReplyEmailWindow(ctx context.Context) error {
 	now := n.replyEmailTime()
 	window, err := n.Queries.SystemGetDueForumReplyEmailWindow(ctx, db.SystemGetDueForumReplyEmailWindowParams{
 		DueAt: now.Unix(), LeaseAvailableAt: now.Unix(),
-		ThrottleAfter: sql.NullInt64{Int64: now.Add(-n.replyEmailInterval()).Unix(), Valid: true},
+		ThrottleAfter:   sql.NullInt64{Int64: now.Add(-n.replyEmailInterval()).Unix(), Valid: true},
+		MaxSendAttempts: replyEmailMaxSendAttempts,
+		MaxClaims:       replyEmailMaxClaims,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -88,6 +96,8 @@ func (n *Notifier) ProcessForumReplyEmailWindow(ctx context.Context) error {
 	claimed, err := n.Queries.SystemClaimForumReplyEmailWindow(ctx, db.SystemClaimForumReplyEmailWindowParams{
 		RecipientID: window.RecipientID, WindowEnd: window.WindowEnd, LeaseToken: token,
 		LeaseAvailableAt: now.Unix(), LeaseUntil: now.Add(replyEmailLease).Unix(),
+		MaxSendAttempts: replyEmailMaxSendAttempts,
+		MaxClaims:       replyEmailMaxClaims,
 	})
 	if err != nil {
 		return fmt.Errorf("claim forum reply email window: %w", err)
@@ -121,18 +131,27 @@ func (n *Notifier) ProcessForumReplyEmailWindow(ctx context.Context) error {
 	}
 
 	finishedAt := n.replyEmailTime().Unix()
-	attemptedAt := int64(0)
-	if len(payload) != 0 {
-		attemptedAt = finishedAt
+	if len(payload) == 0 {
+		if _, err := n.Queries.SystemSuppressForumReplyEmailWindow(ctx, db.SystemSuppressForumReplyEmailWindowParams{
+			RecipientID: window.RecipientID, WindowEnd: window.WindowEnd, LeaseToken: token,
+			LeaseValidAt: finishedAt,
+		}); err != nil {
+			return fmt.Errorf("suppress forum reply email window: %w", err)
+		}
+		return nil
 	}
+	nextAttemptAt := n.replyEmailTime().Add(replyEmailRetryBackoff).Unix()
 	sealed, err := n.Queries.SystemSealForumReplyEmailWindow(ctx, db.SystemSealForumReplyEmailWindowParams{
 		RecipientID: window.RecipientID, WindowEnd: window.WindowEnd, LeaseToken: token,
-		AttemptedAt: sql.NullInt64{Int64: attemptedAt, Valid: true}, LeaseValidAt: finishedAt,
+		AttemptedAt:     sql.NullInt64{Int64: finishedAt, Valid: true},
+		NextAttemptAt:   nextAttemptAt,
+		MaxSendAttempts: replyEmailMaxSendAttempts,
+		LeaseValidAt:    finishedAt,
 	})
 	if err != nil {
 		return fmt.Errorf("seal forum reply email window: %w", err)
 	}
-	if sealed == 0 || len(payload) == 0 {
+	if sealed == 0 {
 		return nil
 	}
 	if err := n.EmailProvider.Send(ctx, email.ParseAddress(address), payload); err != nil {

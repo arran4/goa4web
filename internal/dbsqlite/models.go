@@ -341,6 +341,8 @@ type ForumReplyEmailActivity struct {
 	LeaseUntil           int64
 	AttemptedAt          sql.NullInt64
 	SentAt               sql.NullInt64
+	AttemptCount         int64
+	NextAttemptAt        int64
 }
 
 type Forumcategory struct {

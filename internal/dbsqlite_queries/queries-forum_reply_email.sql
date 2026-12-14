@@ -16,9 +16,18 @@ ON CONFLICT (recipient_id, activity_position) DO NOTHING;
 SELECT a.recipient_id, a.window_end
 FROM forum_reply_email_activities a
 LEFT JOIN forum_reply_email_activities recent ON recent.recipient_id = a.recipient_id
-    AND (recent.lease_until > sqlc.arg(lease_available_at) OR recent.attempted_at > sqlc.arg(throttle_after))
-WHERE recent.recipient_id IS NULL AND a.attempted_at IS NULL AND a.claim_count < 5
-  AND a.window_end <= sqlc.arg(due_at) AND a.lease_until <= sqlc.arg(lease_available_at)
+    AND (
+        recent.lease_until > sqlc.arg(lease_available_at)
+        OR (recent.window_end <> a.window_end AND recent.attempted_at > sqlc.arg(throttle_after))
+    )
+WHERE recent.recipient_id IS NULL
+  AND a.sent_at IS NULL
+  AND (a.attempted_at IS NULL OR a.attempted_at > 0)
+  AND a.attempt_count < sqlc.arg(max_send_attempts)
+  AND a.claim_count < sqlc.arg(max_claims)
+  AND a.window_end <= sqlc.arg(due_at)
+  AND a.lease_until <= sqlc.arg(lease_available_at)
+  AND a.next_attempt_at <= sqlc.arg(lease_available_at)
 ORDER BY a.window_end, a.recipient_id, a.activity_position
 LIMIT 1;
 
@@ -26,7 +35,12 @@ LIMIT 1;
 UPDATE forum_reply_email_activities
 SET lease_token = sqlc.arg(lease_token), lease_until = sqlc.arg(lease_until), claim_count = claim_count + 1
 WHERE recipient_id = sqlc.arg(recipient_id) AND window_end = sqlc.arg(window_end)
-  AND attempted_at IS NULL AND claim_count < 5 AND lease_until <= sqlc.arg(lease_available_at);
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND attempt_count < sqlc.arg(max_send_attempts)
+  AND claim_count < sqlc.arg(max_claims)
+  AND lease_until <= sqlc.arg(lease_available_at)
+  AND next_attempt_at <= sqlc.arg(lease_available_at);
 
 -- name: SystemListEligibleForumReplyEmailThreads :many
 WITH eligible AS (
@@ -42,7 +56,9 @@ WITH eligible AS (
     JOIN comments opener ON opener.idcomments = th.firstpost
     JOIN comments reply ON reply.idcomments = (a.activity_position >> 32) AND reply.forumthread_id = a.thread_id
     WHERE a.recipient_id = sqlc.arg(recipient_id) AND a.window_end = sqlc.arg(window_end)
-      AND a.lease_token = sqlc.arg(lease_token) AND a.attempted_at IS NULL
+      AND a.lease_token = sqlc.arg(lease_token)
+      AND a.sent_at IS NULL
+      AND (a.attempted_at IS NULL OR a.attempted_at > 0)
       AND reply.deleted_at IS NULL
       AND (
           NOT EXISTS (SELECT 1 FROM user_language ul WHERE ul.users_idusers = a.recipient_id)
@@ -76,14 +92,30 @@ GROUP BY e.thread_id, e.topic_id, e.handler, e.title
 ORDER BY e.thread_id
 LIMIT sqlc.arg(limit) OFFSET sqlc.arg(offset);
 
+-- name: SystemSuppressForumReplyEmailWindow :execrows
+UPDATE forum_reply_email_activities
+SET attempted_at = 0, lease_until = 0, next_attempt_at = 0
+WHERE recipient_id = sqlc.arg(recipient_id) AND window_end = sqlc.arg(window_end)
+  AND lease_token = sqlc.arg(lease_token)
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND lease_until > sqlc.arg(lease_valid_at);
+
 -- name: SystemSealForumReplyEmailWindow :execrows
 UPDATE forum_reply_email_activities
-SET attempted_at = sqlc.arg(attempted_at), lease_until = 0
+SET attempted_at = sqlc.arg(attempted_at),
+    attempt_count = attempt_count + 1,
+    next_attempt_at = sqlc.arg(next_attempt_at),
+    lease_until = 0
 WHERE recipient_id = sqlc.arg(recipient_id) AND window_end = sqlc.arg(window_end)
-  AND lease_token = sqlc.arg(lease_token) AND attempted_at IS NULL AND lease_until > sqlc.arg(lease_valid_at);
+  AND lease_token = sqlc.arg(lease_token)
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND attempt_count < sqlc.arg(max_send_attempts)
+  AND lease_until > sqlc.arg(lease_valid_at);
 
 -- name: SystemMarkForumReplyEmailWindowSent :exec
 UPDATE forum_reply_email_activities
-SET sent_at = sqlc.arg(sent_at)
+SET sent_at = sqlc.arg(sent_at), next_attempt_at = 0
 WHERE recipient_id = sqlc.arg(recipient_id) AND window_end = sqlc.arg(window_end)
-  AND lease_token = sqlc.arg(lease_token) AND attempted_at > 0;
+  AND lease_token = sqlc.arg(lease_token) AND attempted_at > 0 AND sent_at IS NULL;

@@ -32,7 +32,7 @@ func TestScenarioForumReplyIntentSurvivesLostDispatch(t *testing.T) {
 	producer := common.NewCoreData(ctx, q, env.server.Config, common.WithJobService(jobs.NewService(q)))
 
 	first := common.ReplyForumThreadParams{
-		ActorID: bob, TopicID: topic, ThreadID: thread, Text: "Ordinary reply", LanguageID: 1,
+		ActorID: bob, TopicID: topic, ThreadID: thread, Text: "Ordinary reply [link https://preview.example.test/reply-link]", LanguageID: 1,
 		Private: true, EnforceHandler: true, At: time.Now().UTC().Add(-time.Minute),
 	}
 	replyAsBob := producer.ForUser(bob)
@@ -57,14 +57,27 @@ func TestScenarioForumReplyIntentSurvivesLostDispatch(t *testing.T) {
 	after, err := producer.ForUser(bob).ThreadComments(thread)
 	require.NoError(t, err)
 	require.Len(t, after, len(before))
+	hasJob := func(jobType, targetKey string) bool {
+		jobsList, err := jobs.NewService(q).AdminList(ctx, jobs.StatusPending, jobType, 50, 0)
+		require.NoError(t, err)
+		for _, job := range jobsList {
+			if job.TargetKey == targetKey {
+				return true
+			}
+		}
+		return false
+	}
+	require.False(t, hasJob(jobs.JobTypeExternalLink, "https://preview.example.test/reply-link"), "rolled back reply must not leave durable external link jobs")
 	unblockIntent()
 
 	ordinary, err := producer.ForUser(bob).ReplyForumThread(ctx, first)
 	require.NoError(t, err)
 	require.False(t, ordinary.Appended)
+	require.True(t, hasJob(jobs.JobTypeSearchIndex, fmt.Sprintf("comment:%d", ordinary.CommentID)), "committed reply must record durable search dirty job")
+	require.True(t, hasJob(jobs.JobTypeExternalLink, "https://preview.example.test/reply-link"), "committed reply must record observed external link job")
 
 	second := first
-	second.Text = "Appended reply"
+	second.Text = "Appended reply [link https://preview.example.test/append-link]"
 	second.At = second.At.Add(time.Second)
 	blockIntent()
 	failed, err = producer.ForUser(bob).ReplyForumThread(ctx, second)
@@ -73,10 +86,11 @@ func TestScenarioForumReplyIntentSurvivesLostDispatch(t *testing.T) {
 	after, err = producer.ForUser(bob).ThreadComments(thread)
 	require.NoError(t, err)
 	require.Len(t, after, len(before)+1)
-	require.Equal(t, first.Text, after[len(after)-1].Text.String)
+	require.Equal(t, "Ordinary reply [a=https://preview.example.test/reply-link]", after[len(after)-1].Text.String)
 	failedAppends, err := q.SystemListCommentAppendsByCommentID(ctx, ordinary.CommentID)
 	require.NoError(t, err)
 	require.Empty(t, failedAppends)
+	require.False(t, hasJob(jobs.JobTypeExternalLink, "https://preview.example.test/append-link"), "rolled back append must not leave durable external link jobs")
 	unblockIntent()
 
 	appended, err := producer.ForUser(bob).ReplyForumThread(ctx, second)
@@ -84,6 +98,7 @@ func TestScenarioForumReplyIntentSurvivesLostDispatch(t *testing.T) {
 	require.True(t, appended.Appended)
 	require.Equal(t, ordinary.CommentID, appended.CommentID)
 	require.NotEqual(t, ordinary.ActivityID, appended.ActivityID)
+	require.True(t, hasJob(jobs.JobTypeExternalLink, "https://preview.example.test/append-link"), "committed append must record observed external link job")
 
 	// Start with a new service and no producer wakeups, bus, or notifier.
 	worker := jobs.NewService(q)

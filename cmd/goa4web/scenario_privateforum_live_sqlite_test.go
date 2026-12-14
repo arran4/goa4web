@@ -44,7 +44,7 @@ func TestScenarioPrivateForumLiveReplies(t *testing.T) {
 		return client
 	}
 	alice, bob, carol := clientFor("alice"), clientFor("bob"), clientFor("carol")
-	topicID, threadID := getTopicAndThreadIDForUser(ctx, t, sqlDB, "alice")
+	topicID, threadID := getStaffWelcomeTopicAndThreadID(t, serve.Registry)
 	staffPath := fmt.Sprintf("/private/topic/%d/thread/%d", topicID, threadID)
 	page := scenarioHTTPGet(t, alice, ts.URL+staffPath)
 	target := regexp.MustCompile(`data-live-url="([^"]+/live\?after=[0-9]+)"`).FindStringSubmatch(page)

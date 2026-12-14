@@ -41,6 +41,18 @@ func (s *QuerierStub) AdminScrubComment(ctx context.Context, arg AdminScrubComme
 	return err
 }
 
+func (s *QuerierStub) AdminUpdateCommentText(ctx context.Context, arg AdminUpdateCommentTextParams) error {
+	s.mu.Lock()
+	s.AdminUpdateCommentTextCalls = append(s.AdminUpdateCommentTextCalls, arg)
+	fn := s.AdminUpdateCommentTextFn
+	err := s.AdminUpdateCommentTextErr
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, arg)
+	}
+	return err
+}
+
 func (s *QuerierStub) AdminArchiveComment(ctx context.Context, arg AdminArchiveCommentParams) error {
 	s.mu.Lock()
 	s.AdminArchiveCommentCalls = append(s.AdminArchiveCommentCalls, arg)
@@ -854,6 +866,10 @@ func (s *QuerierStub) SystemClaimForumReplyEmailWindow(context.Context, SystemCl
 
 func (s *QuerierStub) SystemListEligibleForumReplyEmailThreads(context.Context, SystemListEligibleForumReplyEmailThreadsParams) ([]*SystemListEligibleForumReplyEmailThreadsRow, error) {
 	return nil, nil
+}
+
+func (s *QuerierStub) SystemSuppressForumReplyEmailWindow(context.Context, SystemSuppressForumReplyEmailWindowParams) (int64, error) {
+	return 0, nil
 }
 
 func (s *QuerierStub) SystemSealForumReplyEmailWindow(context.Context, SystemSealForumReplyEmailWindowParams) (int64, error) {

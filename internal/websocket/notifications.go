@@ -162,9 +162,7 @@ func (h *NotificationsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 func (m *Module) registerRoutes(r *mux.Router, cfg *config.RuntimeConfig) []navigation.RouterOptions {
 	h := NewNotificationsHandler(m.Bus, cfg)
 	r.Handle("/ws/events", h).Methods(http.MethodGet)
-	r.Handle("/ws/notifications", h).Methods(http.MethodGet)
 	r.HandleFunc("/websocket/live-events.js", LiveEventsJS(cfg)).Methods(http.MethodGet)
-	r.HandleFunc("/websocket/notifications.js", NotificationsJS(cfg)).Methods(http.MethodGet)
 	return nil
 }
 

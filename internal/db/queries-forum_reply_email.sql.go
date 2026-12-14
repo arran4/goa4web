@@ -14,7 +14,12 @@ const systemClaimForumReplyEmailWindow = `-- name: SystemClaimForumReplyEmailWin
 UPDATE forum_reply_email_activities
 SET lease_token = ?, lease_until = ?, claim_count = claim_count + 1
 WHERE recipient_id = ? AND window_end = ?
-  AND attempted_at IS NULL AND claim_count < 5 AND lease_until <= ?
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND attempt_count < ?
+  AND claim_count < ?
+  AND lease_until <= ?
+  AND next_attempt_at <= ?
 `
 
 type SystemClaimForumReplyEmailWindowParams struct {
@@ -22,6 +27,8 @@ type SystemClaimForumReplyEmailWindowParams struct {
 	LeaseUntil       int64
 	RecipientID      int32
 	WindowEnd        int64
+	MaxSendAttempts  int32
+	MaxClaims        int32
 	LeaseAvailableAt int64
 }
 
@@ -31,6 +38,9 @@ func (q *Queries) SystemClaimForumReplyEmailWindow(ctx context.Context, arg Syst
 		arg.LeaseUntil,
 		arg.RecipientID,
 		arg.WindowEnd,
+		arg.MaxSendAttempts,
+		arg.MaxClaims,
+		arg.LeaseAvailableAt,
 		arg.LeaseAvailableAt,
 	)
 	if err != nil {
@@ -43,9 +53,18 @@ const systemGetDueForumReplyEmailWindow = `-- name: SystemGetDueForumReplyEmailW
 SELECT a.recipient_id, a.window_end
 FROM forum_reply_email_activities a
 LEFT JOIN forum_reply_email_activities recent ON recent.recipient_id = a.recipient_id
-    AND (recent.lease_until > ? OR recent.attempted_at > ?)
-WHERE recent.recipient_id IS NULL AND a.attempted_at IS NULL AND a.claim_count < 5
-  AND a.window_end <= ? AND a.lease_until <= ?
+    AND (
+        recent.lease_until > ?
+        OR (recent.window_end <> a.window_end AND recent.attempted_at > ?)
+    )
+WHERE recent.recipient_id IS NULL
+  AND a.sent_at IS NULL
+  AND (a.attempted_at IS NULL OR a.attempted_at > 0)
+  AND a.attempt_count < ?
+  AND a.claim_count < ?
+  AND a.window_end <= ?
+  AND a.lease_until <= ?
+  AND a.next_attempt_at <= ?
 ORDER BY a.window_end, a.recipient_id, a.activity_position
 LIMIT 1
 `
@@ -53,6 +72,8 @@ LIMIT 1
 type SystemGetDueForumReplyEmailWindowParams struct {
 	LeaseAvailableAt int64
 	ThrottleAfter    sql.NullInt64
+	MaxSendAttempts  int32
+	MaxClaims        int32
 	DueAt            int64
 }
 
@@ -65,7 +86,10 @@ func (q *Queries) SystemGetDueForumReplyEmailWindow(ctx context.Context, arg Sys
 	row := q.db.QueryRowContext(ctx, systemGetDueForumReplyEmailWindow,
 		arg.LeaseAvailableAt,
 		arg.ThrottleAfter,
+		arg.MaxSendAttempts,
+		arg.MaxClaims,
 		arg.DueAt,
+		arg.LeaseAvailableAt,
 		arg.LeaseAvailableAt,
 	)
 	var i SystemGetDueForumReplyEmailWindowRow
@@ -87,7 +111,9 @@ WITH eligible AS (
     JOIN comments opener ON opener.idcomments = th.firstpost
     JOIN comments reply ON reply.idcomments = (a.activity_position >> 32) AND reply.forumthread_id = a.thread_id
     WHERE a.recipient_id = ? AND a.window_end = ?
-      AND a.lease_token = ? AND a.attempted_at IS NULL
+      AND a.lease_token = ?
+      AND a.sent_at IS NULL
+      AND (a.attempted_at IS NULL OR a.attempted_at > 0)
       AND reply.deleted_at IS NULL
       AND (
           NOT EXISTS (SELECT 1 FROM user_language ul WHERE ul.users_idusers = a.recipient_id)
@@ -175,9 +201,9 @@ func (q *Queries) SystemListEligibleForumReplyEmailThreads(ctx context.Context, 
 
 const systemMarkForumReplyEmailWindowSent = `-- name: SystemMarkForumReplyEmailWindowSent :exec
 UPDATE forum_reply_email_activities
-SET sent_at = ?
+SET sent_at = ?, next_attempt_at = 0
 WHERE recipient_id = ? AND window_end = ?
-  AND lease_token = ? AND attempted_at > 0
+  AND lease_token = ? AND attempted_at > 0 AND sent_at IS NULL
 `
 
 type SystemMarkForumReplyEmailWindowSentParams struct {
@@ -231,22 +257,63 @@ func (q *Queries) SystemQueueForumReplyEmailActivity(ctx context.Context, arg Sy
 
 const systemSealForumReplyEmailWindow = `-- name: SystemSealForumReplyEmailWindow :execrows
 UPDATE forum_reply_email_activities
-SET attempted_at = ?, lease_until = 0
+SET attempted_at = ?,
+    attempt_count = attempt_count + 1,
+    next_attempt_at = ?,
+    lease_until = 0
 WHERE recipient_id = ? AND window_end = ?
-  AND lease_token = ? AND attempted_at IS NULL AND lease_until > ?
+  AND lease_token = ?
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND attempt_count < ?
+  AND lease_until > ?
 `
 
 type SystemSealForumReplyEmailWindowParams struct {
-	AttemptedAt  sql.NullInt64
+	AttemptedAt     sql.NullInt64
+	NextAttemptAt   int64
+	RecipientID     int32
+	WindowEnd       int64
+	LeaseToken      sql.NullString
+	MaxSendAttempts int32
+	LeaseValidAt    int64
+}
+
+func (q *Queries) SystemSealForumReplyEmailWindow(ctx context.Context, arg SystemSealForumReplyEmailWindowParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, systemSealForumReplyEmailWindow,
+		arg.AttemptedAt,
+		arg.NextAttemptAt,
+		arg.RecipientID,
+		arg.WindowEnd,
+		arg.LeaseToken,
+		arg.MaxSendAttempts,
+		arg.LeaseValidAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const systemSuppressForumReplyEmailWindow = `-- name: SystemSuppressForumReplyEmailWindow :execrows
+UPDATE forum_reply_email_activities
+SET attempted_at = 0, lease_until = 0, next_attempt_at = 0
+WHERE recipient_id = ? AND window_end = ?
+  AND lease_token = ?
+  AND sent_at IS NULL
+  AND (attempted_at IS NULL OR attempted_at > 0)
+  AND lease_until > ?
+`
+
+type SystemSuppressForumReplyEmailWindowParams struct {
 	RecipientID  int32
 	WindowEnd    int64
 	LeaseToken   sql.NullString
 	LeaseValidAt int64
 }
 
-func (q *Queries) SystemSealForumReplyEmailWindow(ctx context.Context, arg SystemSealForumReplyEmailWindowParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, systemSealForumReplyEmailWindow,
-		arg.AttemptedAt,
+func (q *Queries) SystemSuppressForumReplyEmailWindow(ctx context.Context, arg SystemSuppressForumReplyEmailWindowParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, systemSuppressForumReplyEmailWindow,
 		arg.RecipientID,
 		arg.WindowEnd,
 		arg.LeaseToken,

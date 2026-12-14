@@ -37,7 +37,7 @@ func TestMySQLForumReplyEmailWindowClaimAndEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	due := SystemGetDueForumReplyEmailWindowParams{DueAt: 99, LeaseAvailableAt: 99}
+	due := SystemGetDueForumReplyEmailWindowParams{DueAt: 99, LeaseAvailableAt: 99, MaxSendAttempts: 2, MaxClaims: 5}
 	if _, err := q.SystemGetDueForumReplyEmailWindow(ctx, due); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("window found before it closed: %v", err)
 	}
@@ -63,6 +63,7 @@ func TestMySQLForumReplyEmailWindowClaimAndEligibility(t *testing.T) {
 			start.Wait()
 			count, err := q.SystemClaimForumReplyEmailWindow(ctx, SystemClaimForumReplyEmailWindowParams{
 				RecipientID: 1, WindowEnd: 100, LeaseToken: token, LeaseAvailableAt: 100, LeaseUntil: 220,
+				MaxSendAttempts: 2, MaxClaims: 5,
 			})
 			results <- claimResult{token: token, count: count, err: err}
 		}()
@@ -92,5 +93,56 @@ func TestMySQLForumReplyEmailWindowClaimAndEligibility(t *testing.T) {
 	rows, err = q.SystemListEligibleForumReplyEmailThreads(ctx, args)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("revoked thread returned %d rows, error %v", len(rows), err)
+	}
+
+	// Verify bounded retry SQL contract: sealing sets attempt_count=1 and next_attempt_at backoff,
+	// preventing immediate re-selection until next_attempt_at, then allowing 1 retry before terminal mark-sent.
+	sealed, err := q.SystemSealForumReplyEmailWindow(ctx, SystemSealForumReplyEmailWindowParams{
+		RecipientID: 1, WindowEnd: 100, LeaseToken: winner,
+		AttemptedAt: sql.NullInt64{Int64: 100, Valid: true}, NextAttemptAt: 400,
+		MaxSendAttempts: 2, LeaseValidAt: 100,
+	})
+	if err != nil || sealed != 2 {
+		t.Fatalf("seal retry attempt 1: sealed=%d err=%v", sealed, err)
+	}
+	if _, err := q.SystemGetDueForumReplyEmailWindow(ctx, SystemGetDueForumReplyEmailWindowParams{
+		DueAt: 399, LeaseAvailableAt: 399, MaxSendAttempts: 2, MaxClaims: 5,
+		ThrottleAfter: sql.NullInt64{Int64: 399 - 900, Valid: true},
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected backoff before next_attempt_at=400, got %v", err)
+	}
+	retryWindow, err := q.SystemGetDueForumReplyEmailWindow(ctx, SystemGetDueForumReplyEmailWindowParams{
+		DueAt: 400, LeaseAvailableAt: 400, MaxSendAttempts: 2, MaxClaims: 5,
+		ThrottleAfter: sql.NullInt64{Int64: 400 - 900, Valid: true},
+	})
+	if err != nil || retryWindow.RecipientID != 1 || retryWindow.WindowEnd != 100 {
+		t.Fatalf("expected retryable window at 400, got %+v err=%v", retryWindow, err)
+	}
+	retryToken := sql.NullString{String: "retry-worker", Valid: true}
+	retryClaimed, err := q.SystemClaimForumReplyEmailWindow(ctx, SystemClaimForumReplyEmailWindowParams{
+		RecipientID: 1, WindowEnd: 100, LeaseToken: retryToken,
+		LeaseAvailableAt: 400, LeaseUntil: 520, MaxSendAttempts: 2, MaxClaims: 5,
+	})
+	if err != nil || retryClaimed != 2 {
+		t.Fatalf("retry claim: claimed=%d err=%v", retryClaimed, err)
+	}
+	sealed2, err := q.SystemSealForumReplyEmailWindow(ctx, SystemSealForumReplyEmailWindowParams{
+		RecipientID: 1, WindowEnd: 100, LeaseToken: retryToken,
+		AttemptedAt: sql.NullInt64{Int64: 400, Valid: true}, NextAttemptAt: 700,
+		MaxSendAttempts: 2, LeaseValidAt: 400,
+	})
+	if err != nil || sealed2 != 2 {
+		t.Fatalf("seal retry attempt 2: sealed=%d err=%v", sealed2, err)
+	}
+	if err := q.SystemMarkForumReplyEmailWindowSent(ctx, SystemMarkForumReplyEmailWindowSentParams{
+		RecipientID: 1, WindowEnd: 100, LeaseToken: retryToken, SentAt: sql.NullInt64{Int64: 400, Valid: true},
+	}); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if _, err := q.SystemGetDueForumReplyEmailWindow(ctx, SystemGetDueForumReplyEmailWindowParams{
+		DueAt: 2000, LeaseAvailableAt: 2000, MaxSendAttempts: 2, MaxClaims: 5,
+		ThrottleAfter: sql.NullInt64{Int64: 2000 - 900, Valid: true},
+	}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("known sent batch must never be due again, got %v", err)
 	}
 }

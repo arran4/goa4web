@@ -17,14 +17,7 @@
         const msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if(!msg || typeof msg !== 'object') return null;
         if(typeof msg.kind === 'string' && msg.kind){
-            if(msg.kind === 'task' && msg.data && msg.data.notification){
-                return 'notification';
-            }
             return msg.kind;
-        }
-        const data = msg.data || msg.Data;
-        if(data && data.notification){
-            return 'notification';
         }
         return null;
     }

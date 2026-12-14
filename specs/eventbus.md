@@ -169,9 +169,8 @@ notifications.
 ## Live notification refresh
 
 After the notifier stores an inbox entry, it can publish a best-effort signal
-for the recipient. The authenticated `/ws/events` connection and the legacy
-`/ws/notifications` route filter that signal by session user. The browser gets
-only the notification event kind and timestamp.
+for the recipient. The authenticated `/ws/events` route filters that signal by
+session user. The browser gets only the notification event kind and timestamp.
 
 The browser fetches server-rendered fragments from the page's
 `data-live-url` endpoints on a signal and whenever the connection opens.

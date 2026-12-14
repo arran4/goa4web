@@ -859,9 +859,10 @@ console.log("Running pasteimg.js Tests...");
     assert.strictEqual(liveEvents.isSafeFragmentURL('https://evil.example/frag'), false);
     assert.strictEqual(liveEvents.isSafeFragmentURL('javascript:alert(1)'), false);
 
-    // 2. Event kind extraction preserves envelope neutrality
+    // 2. Event kind extraction preserves canonical envelope neutrality without legacy fallbacks
     assert.strictEqual(liveEvents.parseEventKind(JSON.stringify({ kind: 'notification', data: { notification: { id: 1 } } })), 'notification');
-    assert.strictEqual(liveEvents.parseEventKind(JSON.stringify({ kind: 'task', data: { notification: { id: 1 } } })), 'notification');
+    assert.strictEqual(liveEvents.parseEventKind(JSON.stringify({ kind: 'task', data: { notification: { id: 1 } } })), 'task');
+    assert.strictEqual(liveEvents.parseEventKind(JSON.stringify({ data: { notification: { id: 1 } } })), null);
     assert.strictEqual(liveEvents.parseEventKind(JSON.stringify({ kind: 'task', data: {} })), 'task');
 
     // 3. Declarative DOM target matching & server-rendered fragment swap (innerHTML & outerHTML)
@@ -958,13 +959,12 @@ console.log("Running pasteimg.js Tests...");
     assert.strictEqual(await older, false);
     assert(!listInnerHTML.includes('Older inbox snapshot'));
 
-    // 6. Verify neither live-events.js nor notifications.js concatenates n.message/n.link into innerHTML
+    // 6. Verify live-events.js does not concatenate n.message/n.link into innerHTML and legacy compatibility is absent
     const liveJS = fs.readFileSync(path.join(__dirname, '../../core/templates/assets/live-events.js'), 'utf8');
-    const notifJS = fs.readFileSync(path.join(__dirname, '../../core/templates/assets/notifications.js'), 'utf8');
     assert(!liveJS.includes('n.message'), 'live-events.js must not render n.message');
     assert(!liveJS.includes('n.link'), 'live-events.js must not render n.link');
-    assert(!notifJS.includes('n.message'), 'notifications.js must not render n.message');
-    assert(!notifJS.includes('n.link'), 'notifications.js must not render n.link');
+    assert(!liveJS.includes('data.notification'), 'live-events.js must not parse legacy notification payloads');
+    assert(!fs.existsSync(path.join(__dirname, '../../core/templates/assets/notifications.js')), 'legacy notifications.js should be removed');
 
     console.log('PASS: Live-events HTMX fragment swap and XSS safety tests');
 })().catch(err => {

@@ -54,7 +54,7 @@ func TestScenarioPrivateForumLiveExternalCard(t *testing.T) {
 		return client
 	}
 	alice, carol := clientFor("alice"), clientFor("carol")
-	topicID, threadID := getTopicAndThreadIDForUser(ctx, t, sqlDB, "alice")
+	topicID, threadID := getStaffWelcomeTopicAndThreadID(t, serve.Registry)
 	threadURL := ts.URL + fmt.Sprintf("/private/topic/%d/thread/%d", topicID, threadID)
 	page := scenarioHTTPGet(t, alice, threadURL)
 

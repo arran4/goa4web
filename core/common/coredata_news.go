@@ -96,7 +96,7 @@ func (cd *CoreData) CreateNewsReplyAt(commenterID, postID, languageID int32, tex
 }
 
 func (cd *CoreData) createNewsCommentForCommenterAt(commenterID, threadID, postID, languageID int32, text string, writtenAt time.Time) (int64, error) {
-	return cd.createCommentInSectionForCommenterAt("news", "post", "reply", postID, threadID, commenterID, languageID, text, writtenAt)
+	return cd.createCommentInSectionForCommenterAt("news", "post", "reply", postID, threadID, commenterID, languageID, text, writtenAt, cd.insertComment)
 }
 
 // UpdateNewsReply updates an existing comment and returns thread information.

@@ -37,8 +37,8 @@ func insertCommentForCommenter(ctx context.Context, q db.Querier, arg db.CreateC
 	return result.LastInsertId()
 }
 
-func (cd *CoreData) withCommentWork(ctx context.Context, recordWork bool, body string, actorID sql.NullInt32, write func(db.Querier) (int64, error)) error {
-	if !recordWork {
+func (cd *CoreData) withCommentWork(ctx context.Context, recordWork bool, body string, actorID sql.NullInt32, write func(db.Querier) (int64, error), hooks ...func(db.Querier, int64) error) error {
+	if !recordWork && len(hooks) == 0 {
 		_, err := write(cd.queries)
 		return err
 	}
@@ -53,39 +53,28 @@ func (cd *CoreData) withCommentWork(ctx context.Context, recordWork bool, body s
 		if err != nil || commentID == 0 {
 			return err
 		}
-		if err := cd.jobService.RecordSearchDirty(ctx, q, searchindex.TypeComment, int32(commentID)); err != nil {
-			return err
+		if recordWork {
+			if err := cd.jobService.RecordSearchDirty(ctx, q, searchindex.TypeComment, int32(commentID)); err != nil {
+				return err
+			}
+			if _, err := cd.jobService.RecordObservedExternalLinks(ctx, q, links, actorID); err != nil {
+				return err
+			}
 		}
-		if _, err := cd.jobService.RecordObservedExternalLinks(ctx, q, links, actorID); err != nil {
-			return err
+		for _, hook := range hooks {
+			if hook != nil {
+				if err := hook(q, commentID); err != nil {
+					return err
+				}
+			}
 		}
 		written = true
 		return nil
 	})
-	if err == nil && written {
+	if err == nil && written && cd.jobService != nil {
 		cd.jobService.SignalWakeup()
 	}
 	return err
-}
-
-func (cd *CoreData) appendForumCommentWithWork(ctx context.Context, body string, arg db.AppendCommentInSectionForCommenterParams) (int64, int64, error) {
-	if cd.jobService == nil {
-		return cd.AppendCommentInSectionWithActivity(ctx, arg)
-	}
-	var rows, appendID int64
-	actor := sql.NullInt32{Int32: arg.CommenterID, Valid: arg.CommenterID != 0}
-	err := cd.withCommentWork(ctx, true, body, actor, func(q db.Querier) (int64, error) {
-		var err error
-		rows, appendID, err = db.AppendCommentAndRecordActivity(ctx, q, arg)
-		if rows == 0 || err != nil {
-			return 0, err
-		}
-		return int64(arg.CommentID), nil
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	return rows, appendID, nil
 }
 
 // UpdateCommentForEditorWithWork updates a comment and records its durable

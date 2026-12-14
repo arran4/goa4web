@@ -41,6 +41,18 @@ func (s *QuerierStub) AdminScrubComment(ctx context.Context, arg AdminScrubComme
 	return err
 }
 
+func (s *QuerierStub) AdminUpdateCommentText(ctx context.Context, arg AdminUpdateCommentTextParams) error {
+	s.mu.Lock()
+	s.AdminUpdateCommentTextCalls = append(s.AdminUpdateCommentTextCalls, arg)
+	fn := s.AdminUpdateCommentTextFn
+	err := s.AdminUpdateCommentTextErr
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, arg)
+	}
+	return err
+}
+
 func (s *QuerierStub) AdminArchiveComment(ctx context.Context, arg AdminArchiveCommentParams) error {
 	s.mu.Lock()
 	s.AdminArchiveCommentCalls = append(s.AdminArchiveCommentCalls, arg)
@@ -811,4 +823,25 @@ func (s *QuerierStub) DeleteSubscriptionByIDForSubscriber(ctx context.Context, a
 		return fn(ctx, arg)
 	}
 	return err
+}
+
+func (s *QuerierStub) ListVisibleNotificationEntriesForLister(ctx context.Context, arg ListVisibleNotificationEntriesForListerParams) ([]*ListVisibleNotificationEntriesForListerRow, error) {
+	if s.ListVisibleNotificationEntriesForListerFn != nil {
+		return s.ListVisibleNotificationEntriesForListerFn(ctx, arg)
+	}
+	return nil, nil
+}
+
+func (s *QuerierStub) SystemCountDigestDeliveryMembers(ctx context.Context, id int32) (int64, error) {
+	if s.SystemCountDigestDeliveryMembersFn != nil {
+		return s.SystemCountDigestDeliveryMembersFn(ctx, id)
+	}
+	return 0, nil
+}
+
+func (s *QuerierStub) SystemDiscardQueuedDigest(ctx context.Context, id int32) error {
+	if s.SystemDiscardQueuedDigestFn != nil {
+		return s.SystemDiscardQueuedDigestFn(ctx, id)
+	}
+	return nil
 }

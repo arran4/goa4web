@@ -8,6 +8,8 @@ import (
 	"maps"
 	"time"
 
+	"github.com/arran4/goa4web/a4code"
+	"github.com/arran4/goa4web/a4code/ast"
 	"github.com/arran4/goa4web/internal/db"
 	"github.com/arran4/goa4web/internal/eventbus"
 	"github.com/arran4/goa4web/internal/postcount"
@@ -36,10 +38,12 @@ type ThreadUpdatedEvent struct {
 	PostURL     string
 	ThreadURL   string
 
-	ClearUnreadForOthers bool
-	MarkThreadRead       bool
-	IncludePostCount     bool
-	IncludeSearch        bool
+	ClearUnreadForOthers  bool
+	MarkThreadRead        bool
+	IncludePostCount      bool
+	IncludeSearch         bool
+	ExternalLinksRecorded bool
+	SearchRecorded        bool
 
 	AdditionalData map[string]any
 }
@@ -73,6 +77,22 @@ func (cd *CoreData) HandleThreadUpdated(ctx context.Context, event ThreadUpdated
 					errs = append(errs, fmt.Errorf("set item private label status: %w", err))
 				}
 			}
+		}
+	}
+
+	jobService := cd.JobService()
+	durableSearch := jobService != nil && event.CommentID != 0
+	if durableSearch && event.IncludeSearch && !event.SearchRecorded {
+		if err := jobService.EnqueueSearchDirty(ctx, searchindex.TypeComment, event.CommentID); err != nil {
+			errs = append(errs, fmt.Errorf("enqueue search dirty: %w", err))
+		}
+	}
+	externalLinksRecorded := event.ExternalLinksRecorded
+	if jobService != nil && !externalLinksRecorded && event.CommentText != "" {
+		if err := cd.EnqueueExternalLinksFromBody(ctx, event.CommentText); err != nil {
+			errs = append(errs, fmt.Errorf("enqueue external links: %w", err))
+		} else {
+			externalLinksRecorded = true
 		}
 	}
 
@@ -145,6 +165,9 @@ func (cd *CoreData) HandleThreadUpdated(ctx context.Context, event ThreadUpdated
 			evt.Data["ThreadURL"] = event.ThreadURL
 		}
 		maps.Copy(evt.Data, event.AdditionalData)
+		if externalLinksRecorded {
+			evt.Data[eventbus.ExternalLinksRecordedKey] = true
+		}
 		if event.IncludePostCount {
 			evt.Data[postcount.PostCountEventKey] = postcount.PostCountUpdate{
 				CommentID: event.CommentID,
@@ -152,14 +175,13 @@ func (cd *CoreData) HandleThreadUpdated(ctx context.Context, event ThreadUpdated
 				TopicID:   event.TopicID,
 			}
 		}
-		if event.IncludeSearch {
+		if event.IncludeSearch && !durableSearch {
 			evt.Data[searchindex.IndexEventKey] = searchindex.IndexEventData{
 				Type: searchindex.TypeComment,
 				ID:   event.CommentID,
 				Text: event.CommentText,
 			}
 		}
-
 	}
 
 	return errors.Join(errs...)
@@ -223,4 +245,44 @@ func (cd *CoreData) EnsureAutoSubscription(ctx context.Context, topicID, threadI
 		}
 	}
 	return nil
+}
+
+// EnqueueExternalLinksFromBody parses a4code links in body and enqueues durable metadata fetch jobs.
+func (cd *CoreData) EnqueueExternalLinksFromBody(ctx context.Context, body string) error {
+	if cd == nil || cd.jobService == nil || body == "" {
+		return nil
+	}
+	var errs []error
+	for _, target := range externalLinksFromBody(body) {
+		if err := cd.jobService.QueueObservedExternalLink(ctx, target, sql.NullInt32{Int32: cd.UserID, Valid: cd.UserID > 0}); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func externalLinksFromBody(body string) []string {
+	root, err := a4code.ParseString(body)
+	if err != nil {
+		return nil
+	}
+	var links []string
+	seen := make(map[string]struct{})
+	_ = ast.Walk(root, func(n ast.Node) error {
+		link, ok := n.(*ast.Link)
+		if !ok || link.Href == "" {
+			return nil
+		}
+		canonicalURL := CanonicalizeExternalURL(link.Href)
+		if canonicalURL == "" {
+			return nil
+		}
+		if _, exists := seen[canonicalURL]; exists {
+			return nil
+		}
+		seen[canonicalURL] = struct{}{}
+		links = append(links, canonicalURL)
+		return nil
+	})
+	return links
 }

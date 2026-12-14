@@ -584,6 +584,7 @@ type Querier interface {
 	SystemConsumePendingAction(ctx context.Context, id string) (int64, error)
 	SystemCopyPrivateThreadGrantsToThread(ctx context.Context, arg SystemCopyPrivateThreadGrantsToThreadParams) error
 	SystemCopyPrivateTopicGrantsToThread(ctx context.Context, arg SystemCopyPrivateTopicGrantsToThreadParams) error
+	SystemCountActiveDurableJobsByKey(ctx context.Context, activeKey sql.NullString) (int64, error)
 	SystemCountDeadLetters(ctx context.Context) (int64, error)
 	SystemCountDigestDeliveryMembers(ctx context.Context, digestDeliveryID int32) (int64, error)
 	// SystemCountLanguages counts all languages.
@@ -644,6 +645,7 @@ type Querier interface {
 	SystemGetDueForumReplyEmailWindow(ctx context.Context, arg SystemGetDueForumReplyEmailWindowParams) (*SystemGetDueForumReplyEmailWindowRow, error)
 	SystemGetDurableJobByID(ctx context.Context, id int64) (*DurableJob, error)
 	SystemGetFAQQuestions(ctx context.Context) ([]*Faq, error)
+	SystemGetForumReplyNotificationSource(ctx context.Context, arg SystemGetForumReplyNotificationSourceParams) (*SystemGetForumReplyNotificationSourceRow, error)
 	SystemGetForumTopicByTitle(ctx context.Context, title sql.NullString) (*Forumtopic, error)
 	SystemGetImagePostTextForSearchIndex(ctx context.Context, idimagepost int32) (*SystemGetImagePostTextForSearchIndexRow, error)
 	SystemGetJobCooldown(ctx context.Context, dedupeKey string) (*DurableJobCooldown, error)

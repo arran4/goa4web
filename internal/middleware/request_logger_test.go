@@ -63,14 +63,14 @@ func TestRequestLoggerMiddleware(t *testing.T) {
 		{
 			name:      "Skip notification polling for uid 0",
 			logFlags:  config.LogFlagDebug,
-			path:      "/ws/notifications",
+			path:      "/ws/events",
 			uid:       0,
 			expectLog: false,
 		},
 		{
 			name:          "Log notification polling for uid > 0",
 			logFlags:      config.LogFlagDebug,
-			path:          "/ws/notifications",
+			path:          "/ws/events",
 			uid:           1,
 			expectLog:     true,
 			expectSession: false,

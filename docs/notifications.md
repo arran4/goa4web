@@ -1,6 +1,7 @@
 # Notifications
 
-Goa4Web exposes a WebSocket endpoint at `/ws/notifications`. Clients must
-include their session cookie when connecting. Events published on the
-server's event bus are delivered as JSON only when the connected user is
-subscribed to the matching event pattern.
+Goa4Web exposes a WebSocket live-event invalidation endpoint at `/ws/events`.
+Clients must include their session cookie when connecting. When user state
+changes (such as stored inbox notifications), the server sends a minimal JSON
+invalidation signal (`{"kind":"notification","time":...}`), and clients fetch
+updated HTML fragments from their `data-live-url` endpoints.
